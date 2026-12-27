@@ -1,3 +1,4 @@
+```yaml
 name: SecureGate AI Security Gate
 
 on:
@@ -19,11 +20,14 @@ jobs:
       SONAR_ORGANIZATION: ${{ secrets.SONAR_ORGANIZATION }}
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      EMAIL_TO: ${{ secrets.EMAIL_TO }}
       PROJECT_NAME: ${{ github.event.repository.name }}
       REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
       BRANCH_NAME: ${{ github.ref_name }}
       PIPELINE_RUN_ID: ${{ github.run_id }}
-      REPOSITORY_OWNER: ${{ github.repository_owner }}
 
     steps:
       - name: Checkout repository
@@ -49,8 +53,8 @@ jobs:
 
           if echo "$SECUREGATE_URL" | grep -Eq '\[|\]|\(|\)| '; then
             echo "SECUREGATE_URL is malformed."
-            echo "Save it as a plain URL only, for example: https://citric-pliable-baggie.ngrok-free.dev"
-            echo "Do not use Markdown format like [https://...](https://...)."
+            echo "Save it as a plain URL only, for example: https://your-securegate-url"
+            echo "Do not use Markdown format."
             exit 1
           fi
 
@@ -66,7 +70,7 @@ jobs:
         id: securegate_start
         run: |
           if echo "$REPOSITORY_URL" | grep -Eq '\[|\]|\(|\)'; then
-            echo "REPOSITORY_URL is malformed. It must be a plain URL, not a Markdown link: $REPOSITORY_URL"
+            echo "REPOSITORY_URL is malformed. It must be a plain URL."
             exit 1
           fi
 
@@ -88,17 +92,20 @@ jobs:
 
           echo "SecureGate start response status: $HTTP_STATUS"
           cat securegate-start-response.json
+
           if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
-            echo "SecureGate AI rejected the pipeline start request. Check the validation details above."
+            echo "SecureGate AI rejected the pipeline start request."
             exit 1
           fi
 
           RESPONSE=$(cat securegate-start-response.json)
           SCAN_ID=$(echo "$RESPONSE" | jq -r .scan_id)
+
           if [ -z "$SCAN_ID" ] || [ "$SCAN_ID" = "null" ]; then
             echo "SecureGate AI did not return a scan_id"
             exit 1
           fi
+
           echo "scan_id=$SCAN_ID" >> "$GITHUB_OUTPUT"
 
       - name: Run GitLeaks secret scan
@@ -133,7 +140,7 @@ jobs:
 
       - name: Run SonarQube scan
         if: env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT_KEY != '' && env.SONAR_ORGANIZATION != ''
-        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # nosemgrep: generic.secrets.security.detected-sonarqube-docs-api-key.detected-sonarqube-docs-api-key
+        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
@@ -248,7 +255,7 @@ jobs:
           IMAGE_LATEST_REF="$IMAGE_REPO:latest"
 
           echo "SecureGate AI Docker image path: $IMAGE_SHA_REF"
-          echo "Docker Hub repository will be created automatically on first push when credentials allow it: $IMAGE_REPO"
+          echo "Docker Hub repository: $IMAGE_REPO"
 
           docker build -f "${{ steps.dockerfile.outputs.path }}" -t "$IMAGE_SHA_REF" .
           docker tag "$IMAGE_SHA_REF" "$IMAGE_LATEST_REF"
@@ -268,7 +275,7 @@ jobs:
             echo "Image already exists on Docker Hub for this short commit tag. Push will be skipped."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "No existing Docker Hub image found for this short commit tag. Push is needed."
+            echo "No existing Docker Hub image found. Push is needed."
           fi
 
       - name: Run Trivy image scan
@@ -359,7 +366,7 @@ jobs:
           if [ "$DECISION" != "APPROVED" ]; then
             echo "SecureGate AI rejected this build."
             if [ "$SONAR_GATE" != "OK" ] && [ "$SONAR_GATE" != "UNKNOWN" ]; then
-              echo "Rejection reason: SonarQube quality gate is $SONAR_GATE. Check SonarCloud Quality Gate conditions."
+              echo "Rejection reason: SonarQube quality gate is $SONAR_GATE."
             fi
             echo "Top findings causing/relevant to rejection:"
             echo "$RESPONSE" | jq -r '.findings[:10][] | "- [\(.tool)] \(.severity) \(.title) in \(.file // "N/A")"'
@@ -432,3 +439,89 @@ jobs:
               \"scan_id\":\"$SCAN_ID\",
               \"status\":\"$STATUS\"
             }"
+
+      # -------------------------------------------------------
+      # CUSTOM SUCCESS EMAIL NOTIFICATION
+      # -------------------------------------------------------
+      - name: Send SecureGate AI success email
+        if: always() && job.status == 'success' && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.EMAIL_TO != ''
+        continue-on-error: true
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 587
+          secure: false
+          username: ${{ env.SMTP_USERNAME }}
+          password: ${{ env.SMTP_PASSWORD }}
+          subject: "SUCCESS: SecureGate AI Pipeline - ${{ env.PROJECT_NAME }}"
+          to: ${{ env.EMAIL_TO }}
+          from: ${{ env.EMAIL_FROM }}
+          body: |
+            Hello,
+
+            Your SecureGate AI security pipeline completed successfully.
+
+            PIPELINE STATUS: SUCCESS
+
+            Project: ${{ env.PROJECT_NAME }}
+            Repository: ${{ env.REPOSITORY_URL }}
+            Branch: ${{ env.BRANCH_NAME }}
+            Commit SHA: ${{ env.COMMIT_SHA }}
+            Docker Image: ${{ steps.image_build.outputs.image_ref }}
+            SecureGate Scan ID: ${{ steps.securegate_start.outputs.scan_id }}
+
+            Pipeline Run:
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            SecureGate AI approved the build.
+
+            Regards,
+            SecureGate AI CI/CD Pipeline
+
+      # -------------------------------------------------------
+      # CUSTOM FAILURE EMAIL NOTIFICATION
+      # -------------------------------------------------------
+      - name: Send SecureGate AI failure email
+        if: always() && job.status == 'failure' && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.EMAIL_TO != ''
+        continue-on-error: true
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 587
+          secure: false
+          username: ${{ env.SMTP_USERNAME }}
+          password: ${{ env.SMTP_PASSWORD }}
+          subject: "FAILED: SecureGate AI Pipeline - ${{ env.PROJECT_NAME }}"
+          to: ${{ env.EMAIL_TO }}
+          from: ${{ env.EMAIL_FROM }}
+          body: |
+            Hello,
+
+            Your SecureGate AI security pipeline has failed.
+
+            PIPELINE STATUS: FAILURE
+
+            Project: ${{ env.PROJECT_NAME }}
+            Repository: ${{ env.REPOSITORY_URL }}
+            Branch: ${{ env.BRANCH_NAME }}
+            Commit SHA: ${{ env.COMMIT_SHA }}
+            Docker Image: ${{ steps.image_build.outputs.image_ref }}
+            SecureGate Scan ID: ${{ steps.securegate_start.outputs.scan_id }}
+
+            Pipeline Run:
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            Please open the pipeline run link above, identify the failed step, review its logs, and fix the issue before retrying.
+
+            Regards,
+            SecureGate AI CI/CD Pipeline
+
+      # -------------------------------------------------------
+      # EMAIL CONFIGURATION WARNING
+      # -------------------------------------------------------
+      - name: Check email notification configuration
+        if: always() && (env.SMTP_USERNAME == '' || env.SMTP_PASSWORD == '' || env.EMAIL_TO == '')
+        run: |
+          echo "::warning::Email notification was skipped because SMTP_USERNAME, SMTP_PASSWORD, or EMAIL_TO is missing from GitHub Secrets."
+          echo "Configure the required email secrets to enable notifications."
+```

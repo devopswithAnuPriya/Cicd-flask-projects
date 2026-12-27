@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for
+from flask import Flask, render_template, request, redirect, url_for,jsonify
 from flask_pymongo import PyMongo
 from bson.objectid import ObjectId
 from dotenv import load_dotenv
@@ -21,6 +21,15 @@ mongo = PyMongo(app, tlsCAFile=certifi.where())
 def index():
     students = mongo.db.students.find()
     return render_template('index.html', students=students)
+
+@app.route('/health')
+def health():
+    try:
+        mongo.cx.admin.command("ping")
+    except Exception:
+        app.logger.exception("Health check failed")
+        return jsonify(status="unhealthy"), 503
+    return jsonify(status="ok"), 200
 
 # Add student
 @app.route('/add', methods=['GET', 'POST'])
