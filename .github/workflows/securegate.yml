@@ -1,4 +1,3 @@
-```yaml
 name: SecureGate AI Security Gate
 
 on:
@@ -50,14 +49,12 @@ jobs:
             echo "SECUREGATE_URL GitHub secret is missing."
             exit 1
           fi
-
           if echo "$SECUREGATE_URL" | grep -Eq '\[|\]|\(|\)| '; then
             echo "SECUREGATE_URL is malformed."
             echo "Save it as a plain URL only, for example: https://your-securegate-url"
             echo "Do not use Markdown format."
             exit 1
           fi
-
           case "$SECUREGATE_URL" in
             http://*|https://*) ;;
             *)
@@ -73,7 +70,6 @@ jobs:
             echo "REPOSITORY_URL is malformed. It must be a plain URL."
             exit 1
           fi
-
           START_PAYLOAD=$(jq -nc \
             --arg project_name "$PROJECT_NAME" \
             --arg repository_url "$REPOSITORY_URL" \
@@ -81,31 +77,24 @@ jobs:
             --arg commit_sha "$COMMIT_SHA" \
             --arg pipeline_run_id "$PIPELINE_RUN_ID" \
             '{project_name:$project_name, repository_url:$repository_url, branch:$branch, commit_sha:$commit_sha, pipeline_run_id:$pipeline_run_id}')
-
           echo "SecureGate start payload:"
           echo "$START_PAYLOAD" | jq .
-
           HTTP_STATUS=$(curl -sS -o securegate-start-response.json -w "%{http_code}" -X POST "${SECUREGATE_URL%/}/api/v1/pipeline/start" \
             -H "Authorization: Bearer $SECUREGATE_API_KEY" \
             -H "Content-Type: application/json" \
             --data "$START_PAYLOAD")
-
           echo "SecureGate start response status: $HTTP_STATUS"
           cat securegate-start-response.json
-
           if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
             echo "SecureGate AI rejected the pipeline start request."
             exit 1
           fi
-
           RESPONSE=$(cat securegate-start-response.json)
           SCAN_ID=$(echo "$RESPONSE" | jq -r .scan_id)
-
           if [ -z "$SCAN_ID" ] || [ "$SCAN_ID" = "null" ]; then
             echo "SecureGate AI did not return a scan_id"
             exit 1
           fi
-
           echo "scan_id=$SCAN_ID" >> "$GITHUB_OUTPUT"
 
       - name: Run GitLeaks secret scan
@@ -117,7 +106,6 @@ jobs:
             --report-format=json \
             --report-path=/repo/gitleaks-report.json \
             --no-git || true
-
           test -f gitleaks-report.json || echo "[]" > gitleaks-report.json
 
       - name: Run Semgrep SAST scan
@@ -139,7 +127,7 @@ jobs:
           test -f trivy-fs-report.json || echo '{"Results":[]}' > trivy-fs-report.json
 
       - name: Run SonarQube scan
-        if: env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT_KEY != '' && env.SONAR_ORGANIZATION != ''
+        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT_KEY != '' && env.SONAR_ORGANIZATION != '' }}
         uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -152,18 +140,16 @@ jobs:
             -Dsonar.exclusions=.github/workflows/securegate.yml,.github/workflows/securegate-ai.yml,SecureGate.Dockerfile
 
       - name: Fetch SonarQube quality gate and issues
-        if: env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT_KEY != '' && env.SONAR_ORGANIZATION != ''
+        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT_KEY != '' && env.SONAR_ORGANIZATION != '' }}
         run: |
           curl -sS \
             -H "Authorization: Bearer $SONAR_TOKEN" \
             "$SONAR_HOST_URL/api/qualitygates/project_status?projectKey=$SONAR_PROJECT_KEY&organization=$SONAR_ORGANIZATION" \
             -o sonar-gate.json
-
           curl -sS \
             -H "Authorization: Bearer $SONAR_TOKEN" \
             "$SONAR_HOST_URL/api/issues/search?componentKeys=$SONAR_PROJECT_KEY&organization=$SONAR_ORGANIZATION&resolved=false&ps=500" \
             -o sonar-issues.json
-
           jq -n \
             --slurpfile gate sonar-gate.json \
             --slurpfile issues sonar-issues.json \
@@ -171,7 +157,7 @@ jobs:
             > sonarqube-report.json
 
       - name: Create SonarQube placeholder report
-        if: env.SONAR_HOST_URL == '' || env.SONAR_TOKEN == '' || env.SONAR_PROJECT_KEY == '' || env.SONAR_ORGANIZATION == ''
+        if: ${{ env.SONAR_HOST_URL == '' || env.SONAR_TOKEN == '' || env.SONAR_PROJECT_KEY == '' || env.SONAR_ORGANIZATION == '' }}
         run: |
           cat > sonarqube-report.json <<EOF
           {
@@ -192,14 +178,32 @@ jobs:
 
           if [ -f package.json ] && jq -e '.scripts.test and .scripts.test != ""' package.json >/dev/null 2>&1; then
             FRAMEWORK="node"
-            if npm test; then STATUS="PASSED"; REASON="Node test script passed"; else STATUS="FAILED"; REASON="Node test script failed"; FAILED=1; fi
+            if npm test; then
+              STATUS="PASSED"
+              REASON="Node test script passed"
+            else
+              STATUS="FAILED"
+              REASON="Node test script failed"
+              FAILED=1
+            fi
           elif [ -d tests ] || [ -f pytest.ini ] || grep -q "pytest" pyproject.toml setup.cfg 2>/dev/null; then
             FRAMEWORK="pytest"
             python -m pip install --upgrade pip >/dev/null 2>&1 || true
-            if [ -f requirements.txt ]; then python -m pip install -r requirements.txt >/dev/null 2>&1 || true; fi
-            if [ -f requirements-dev.txt ]; then python -m pip install -r requirements-dev.txt >/dev/null 2>&1 || true; fi
+            if [ -f requirements.txt ]; then
+              python -m pip install -r requirements.txt >/dev/null 2>&1 || true
+            fi
+            if [ -f requirements-dev.txt ]; then
+              python -m pip install -r requirements-dev.txt >/dev/null 2>&1 || true
+            fi
             python -m pip install pytest >/dev/null 2>&1 || true
-            if python -m pytest; then STATUS="PASSED"; REASON="pytest passed"; else STATUS="FAILED"; REASON="pytest failed"; FAILED=1; fi
+            if python -m pytest; then
+              STATUS="PASSED"
+              REASON="pytest passed"
+            else
+              STATUS="FAILED"
+              REASON="pytest failed"
+              FAILED=1
+            fi
           fi
 
           jq -n --arg status "$STATUS" --arg framework "$FRAMEWORK" --arg reason "$REASON" --argjson total "$TOTAL" --argjson failed "$FAILED" \
@@ -266,7 +270,7 @@ jobs:
 
       - name: Check Docker Hub image tag freshness
         id: image_freshness
-        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
         env:
           IMAGE_REF: ${{ steps.image_build.outputs.image_ref }}
         run: |
@@ -378,7 +382,7 @@ jobs:
           echo "Repository, filesystem, image, secrets, and Sonar quality checks passed SecureGate AI policy."
 
       - name: Push approved Docker image to Docker Hub when configured
-        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' && steps.image_freshness.outputs.changed == 'true'
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' && steps.image_freshness.outputs.changed == 'true' }}
         env:
           IMAGE_REF: ${{ steps.image_build.outputs.image_ref }}
           LATEST_REF: ${{ steps.image_build.outputs.latest_ref }}
@@ -391,7 +395,7 @@ jobs:
           echo "  $LATEST_REF"
 
       - name: Rescan pushed Docker image
-        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' && steps.image_freshness.outputs.changed == 'true'
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' && steps.image_freshness.outputs.changed == 'true' }}
         uses: aquasecurity/trivy-action@df678dbccf677bc6937338d569ba0da18964a8cc
         with:
           image-ref: ${{ steps.image_build.outputs.image_ref }}
@@ -400,7 +404,7 @@ jobs:
           exit-code: 0
 
       - name: Upload post-push image rescan to SecureGate AI
-        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' && steps.image_freshness.outputs.changed == 'true'
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' && steps.image_freshness.outputs.changed == 'true' }}
         env:
           SCAN_ID: ${{ steps.securegate_start.outputs.scan_id }}
         run: |
@@ -411,27 +415,25 @@ jobs:
           echo "Pushed Docker image was rescanned and SecureGate AI dashboard was updated."
 
       - name: Docker Hub image unchanged
-        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' && steps.image_freshness.outputs.changed == 'false'
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' && steps.image_freshness.outputs.changed == 'false' }}
         run: |
           echo "SecureGate AI approved this build, but Docker Hub push was skipped because this commit image already exists."
 
       - name: Docker Hub push not configured
-        if: env.DOCKERHUB_USERNAME == '' || env.DOCKERHUB_TOKEN == ''
+        if: ${{ env.DOCKERHUB_USERNAME == '' || env.DOCKERHUB_TOKEN == '' }}
         run: |
           echo "SecureGate AI approved this build, but Docker Hub push was skipped because DOCKERHUB_USERNAME or DOCKERHUB_TOKEN is not configured."
 
       - name: Complete SecureGate AI pipeline
-        if: always() && steps.securegate_start.outputs.scan_id != ''
+        if: ${{ always() && steps.securegate_start.outputs.scan_id != '' }}
         env:
           SCAN_ID: ${{ steps.securegate_start.outputs.scan_id }}
           JOB_STATUS: ${{ job.status }}
         run: |
           STATUS="SUCCESS"
-
           if [ "$JOB_STATUS" != "success" ]; then
             STATUS="FAILED"
           fi
-
           curl -fsS -X POST "${SECUREGATE_URL%/}/api/v1/pipeline/complete" \
             -H "Authorization: Bearer $SECUREGATE_API_KEY" \
             -H "Content-Type: application/json" \
@@ -440,11 +442,9 @@ jobs:
               \"status\":\"$STATUS\"
             }"
 
-      # -------------------------------------------------------
       # CUSTOM SUCCESS EMAIL NOTIFICATION
-      # -------------------------------------------------------
       - name: Send SecureGate AI success email
-        if: always() && job.status == 'success' && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.EMAIL_TO != ''
+        if: ${{ always() && job.status == 'success' && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.EMAIL_TO != '' }}
         continue-on-error: true
         uses: dawidd6/action-send-mail@v3
         with:
@@ -462,7 +462,6 @@ jobs:
             Your SecureGate AI security pipeline completed successfully.
 
             PIPELINE STATUS: SUCCESS
-
             Project: ${{ env.PROJECT_NAME }}
             Repository: ${{ env.REPOSITORY_URL }}
             Branch: ${{ env.BRANCH_NAME }}
@@ -478,11 +477,9 @@ jobs:
             Regards,
             SecureGate AI CI/CD Pipeline
 
-      # -------------------------------------------------------
       # CUSTOM FAILURE EMAIL NOTIFICATION
-      # -------------------------------------------------------
       - name: Send SecureGate AI failure email
-        if: always() && job.status == 'failure' && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.EMAIL_TO != ''
+        if: ${{ always() && job.status == 'failure' && env.SMTP_USERNAME != '' && env.SMTP_PASSWORD != '' && env.EMAIL_TO != '' }}
         continue-on-error: true
         uses: dawidd6/action-send-mail@v3
         with:
@@ -500,7 +497,6 @@ jobs:
             Your SecureGate AI security pipeline has failed.
 
             PIPELINE STATUS: FAILURE
-
             Project: ${{ env.PROJECT_NAME }}
             Repository: ${{ env.REPOSITORY_URL }}
             Branch: ${{ env.BRANCH_NAME }}
@@ -516,12 +512,9 @@ jobs:
             Regards,
             SecureGate AI CI/CD Pipeline
 
-      # -------------------------------------------------------
       # EMAIL CONFIGURATION WARNING
-      # -------------------------------------------------------
       - name: Check email notification configuration
-        if: always() && (env.SMTP_USERNAME == '' || env.SMTP_PASSWORD == '' || env.EMAIL_TO == '')
+        if: ${{ always() && (env.SMTP_USERNAME == '' || env.SMTP_PASSWORD == '' || env.EMAIL_TO == '') }}
         run: |
           echo "::warning::Email notification was skipped because SMTP_USERNAME, SMTP_PASSWORD, or EMAIL_TO is missing from GitHub Secrets."
           echo "Configure the required email secrets to enable notifications."
-```
